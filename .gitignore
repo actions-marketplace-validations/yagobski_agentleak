@@ -5,6 +5,8 @@ __pycache__/
 .eggs/
 build/
 dist/
+# Built or downloaded wheels never belong in the tree (release.yml builds them).
+*.whl
 .venv/
 venv/
 
@@ -15,13 +17,13 @@ venv/
 .coverage
 htmlcov/
 
-# Frontend toolchain (the BUILT bundle in agentleak/web/static/ IS committed)
-agentleak/web/frontend/node_modules/
-agentleak/web/frontend/*.tsbuildinfo
+# Frontend toolchain (the BUILT bundle in src/agentleak/web/static/ IS committed)
+src/agentleak/web/frontend/node_modules/
+src/agentleak/web/frontend/*.tsbuildinfo
 node_modules/
 
-# AgentLeak local output
-reports/
+# AgentLeak local output (anchored: docs/reports/ is tracked)
+/reports/
 traces/*.local.json
 
 # Secrets — never commit these
@@ -34,3 +36,7 @@ traces/*.local.json
 .vscode/
 .claude/
 coverage.json
+.scratch/
+
+# selftest history written in the working directory
+.agentleak/

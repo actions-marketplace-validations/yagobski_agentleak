@@ -53,11 +53,34 @@ working around it.
 
 ---
 
+## Official container image
+
+Starting with the next release, the official image will be available at
+`ghcr.io/yagobski/agentleak` for Linux on amd64 and arm64. Use `:latest`
+or pin a package version such as `:X.Y.Z` without the leading `v`.
+
+Run the CLI in a directory containing `trace.json` with this command.
+
+```bash
+docker run --rm -v "$PWD:/work" -w /work ghcr.io/yagobski/agentleak agentleak run --trace trace.json
+```
+
+The container runs as UID 10001. Give that user read access to the trace and
+write access to `reports/` in the mounted directory. On Linux you can add
+`--user "$(id -u):$(id -g)"` before the image name to use your own permissions.
+
+With no command, the image serves the app. This keeps the port local and
+persists the database in a Docker volume.
+
+```bash
+docker run --rm -p 127.0.0.1:8000:8000 -v agentleak-data:/data ghcr.io/yagobski/agentleak
+```
+
 ## Step 2 — Verify
 
 ```bash
 agentleak version
-agentleak scan --scenario healthcare_patient_summary
+agentleak run --scenario healthcare_patient_summary
 ```
 
 Expected: a Risk Index, a per-channel breakdown, and a report path. If you see
@@ -107,10 +130,12 @@ result, because `.env` files and cloud keys routinely end up in tool calls and l
 If the user wants builds to fail on regressions:
 
 ```bash
-agentleak run --trace traces/*.json --fail-on L4
+agentleak selftest --trace traces/ --fail-on L4
 ```
 
-Non-zero exit code when an L4 finding appears. See `docs/ci-gate.md`.
+Exit code 1 when the privacy score is below 70, and also whenever an L4 value leaks
+(`scoring.block_on_critical`, on by default). `--trace` takes one file; run the
+command once per trace. See `docs/ci-gate.md`.
 
 ---
 

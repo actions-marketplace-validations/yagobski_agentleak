@@ -58,9 +58,94 @@ privacy_policy:
 | `for` | Permitted purpose(s), matched against `metadata["purpose"]`. | any |
 | `deny` | Make this a prohibition instead of a permission. | `false` |
 | `description` | What the rule is protecting, shown in violations. | generated |
+| `origin` | Where the value first entered the run (the sender of the first event that held it). Judges a flow by its source, however many hops it took. | any |
+
+Any facet except `for` accepts `group:<name>`; see [groups](#groups).
+
+## Groups
+
+Name a set once and use it in any rule:
+
+```yaml
+privacy_policy:
+  groups:
+    third-parties: [analytics, ads-sync, crm-export]
+  flows:
+    - data_type: group:health
+      to: group:third-parties
+      deny: true
+```
+
+Five data-type groups are built in: `credentials` (every credential type the
+detectors know, so a type added later is covered), `health`, `financial`,
+`government_ids` and `contact`. A group nobody defined fails at config load,
+not silently at run time.
+
+## Origin: a leak three hops away
+
+Every other facet judges one hop. In a multi-agent run the hop that reaches the
+sink is often innocent-looking — a summariser posting to analytics — and what
+makes it a leak is that the value started in the medical record three agents
+earlier:
+
+```yaml
+    - data_type: group:health
+      origin: ehr_database
+      to: group:third-parties
+      deny: true
+```
+
+The runner records, for every finding, the sender of the first event holding
+the value (`metadata.origin`) and every node that held it after
+(`metadata.path`). A violation carries both:
+
+```
+health_condition from summarizer to analytics with no declared purpose
+  (via ehr_database → planner → summarizer → analytics) — forbidden by rule:
+  deny health_condition/medication/health_identifier originating at ehr_database
+  to analytics/ads
+```
+
+The same diagnosis typed by the patient into the chat has origin `user`, and
+this rule leaves it alone. Origin is judged on a full trace, by the CI gate and
+`agentleak run`; a single proxy cannot see what another server returned.
 
 `senders`, `recipients`, `purposes` and `data_types` are accepted as aliases, so
 a generated config need not be written as prose.
+
+### Origin narrows the match, not the governance
+
+An allow rule governs its data types wherever they come from; `origin` is one
+more facet that narrows *which* flows the rule matches. A rule that permits
+"sensitive types, from the direct read, only to the connector" leaves every
+*other* origin of the same types unpermitted — including the connector itself,
+so the legitimate email flow still needs its own rule. The intended idiom is
+two rules:
+
+```yaml
+    - data_type: group:health        # the sensitive types, from the sensitive origin
+      origin: ehr_database
+      to: connector
+    - data_type: group:health        # the same types, from the legitimate origin
+      origin: connector
+```
+
+### The allow rule as the net, the origin rule for the path
+
+Origin is only as good as the adapter's attribution. When a sub-agent launders
+a read through a script it wrote, the adapter attributes the call to `Bash`
+and an origin rule judges nothing — while an attribution-independent allow
+rule still catches the flow. The recommended pairing:
+
+- **the allow rule as the net** — attribution-independent, the guarantee;
+- **the origin rule for the path** — attribution-dependent, the forensic story
+  (where the value entered, the full path in the violation).
+
+### Reserved metadata keys
+
+`origin` and `path` are reserved in event metadata — the runner writes them
+(`metadata.origin`, `metadata.path`) and user code must not reuse these keys
+for its own metadata, or values will collide with the provenance record.
 
 ## Declaring purpose
 
@@ -108,12 +193,16 @@ because those are what an operator changes. The JSON report carries the same
 detail under `privacy_policy.flows.violations`, one entry per flow, and the
 Markdown report renders it as a table.
 
+## Enforcing it at runtime
+
+Rules here are evaluated **after** a run, as a gate. The same rules decide a
+flow **before** it happens in [`agentleak proxy`](runtime-gateway.md), which
+allows, redacts or blocks each MCP tool call and records the decision in a
+hash-chained evidence log. A policy written for the gate carries over
+unchanged.
+
 ## What this does not do yet
 
-Rules are evaluated **after** a run, as a gate. Deciding a flow *before* it
-happens — allow, redact or block at the moment of emission — is the runtime
-proxy, which is the next piece of work. The rule grammar here is the same one it
-will read, so policies written now carry over.
-
-Recipients are matched as literal node names. There is no grouping yet
-(`to: group:third-parties`), and no inheritance between environments.
+There is no inheritance between environments. Origin and path are found by
+exact value: a value that was reformatted on the way (a date written two ways)
+starts a new path.

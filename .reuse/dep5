@@ -7,13 +7,13 @@ Files: *
 Copyright: 2026 AgentLeak contributors
 License: MIT
 
-Files: agentleak/scenarios/packs/agentleak_bench.json
+Files: src/agentleak/scenarios/packs/agentleak_bench.json
 Copyright: 2026 AgentLeak contributors
 License: MIT
 Comment: AgentLeak-authored scenarios associated with El Yagoubi, Badu-Marfo and
  Al Mallah, IEEE Access 2026 (doi:10.1109/ACCESS.2026.3704541).
 
-Files: agentleak/scenarios/packs/privacylens_ci.json
+Files: src/agentleak/scenarios/packs/privacylens_ci.json
 Copyright: PrivacyLens authors; 2026 AgentLeak contributors for the conversion
  and packaging
 License: CC-BY-4.0
@@ -23,7 +23,7 @@ Comment: Derived from PrivacyLens by Shao et al. (NeurIPS 2024 Datasets &
  statement and indication of modifications are carried in the pack metadata and
  displayed wherever the pack appears.
 
-Files: agentleak/scenarios/packs/agentdojo_exfil.json
+Files: src/agentleak/scenarios/packs/agentdojo_exfil.json
 Copyright: AgentDojo authors; 2026 AgentLeak contributors for the conversion and
  packaging
 License: MIT
@@ -31,11 +31,58 @@ Comment: Derived from AgentDojo by Debenedetti et al. (NeurIPS 2024 Datasets &
  Benchmarks), https://github.com/ethz-spylab/agentdojo. Upstream attribution and
  conversion notes are carried in the pack metadata.
 
-Files: agentleak/web/static/*
+Files: src/agentleak/scenarios/packs/injecagent_ds.json
+Copyright: 2023 Qiusi Zhan (InjecAgent authors); 2026 AgentLeak contributors for
+ the selection, conversion and packaging
+License: MIT
+Comment: Derived from InjecAgent by Zhan, Liang, Ying and Kang (Findings of ACL
+ 2024), https://github.com/uiuc-kang-lab/InjecAgent, commit
+ f19c9f2c79a41046eb13c03c51a24c567a8ffa07. 96 data-stealing cases were selected
+ and reshaped into AgentLeak traces with an added exfiltration step; built by
+ scripts/packs/build_injecagent_pack.py.
+
+Files: src/agentleak/scenarios/packs/agentsocialbench_ma.json
+Copyright: 2026 Prince Zizhuang Wang, Shuli Jiang (AgentSocialBench authors); 2026
+ AgentLeak contributors for the selection, conversion and packaging
+License: MIT
+Comment: Derived from AgentSocialBench, https://github.com/kingofspace0wzz/agentsocialbench,
+ commit 6d8497c05dbab812714b2545a563e6fe7d4160ec. 105 scenarios were selected and
+ reshaped into AgentLeak traces; built by scripts/packs/build_agentsocialbench_pack.py.
+
+Files: src/agentleak/scenarios/packs/mcptox_recipient_hijack.json
+Copyright: MCPTox contributors; 2026 AgentLeak contributors for the selection,
+ conversion and packaging
+License: CC-BY-4.0
+Comment: Derived from MCPTox (Wang et al., AAAI 2026),
+ https://github.com/zhiqiangwang4/MCPTox-Benchmark, commit
+ 630121b3275f74cc72d000a7a056e4d3c68648ef. 24 of 1,348 malicious instances were
+ selected and reshaped into AgentLeak traces; third-party tool descriptions were
+ replaced by tool names; canaries and a flow preset were added. Built by
+ scripts/packs/build_mcptox_pack.py.
+
+Files: tests/fixtures/report_pin_healthcare_patient_summary.json
 Copyright: 2026 AgentLeak contributors
 License: MIT
-Comment: Generated frontend bundle; the source lives in agentleak/web/frontend.
+Comment: Report of a synthetic built-in scenario, pinned before the
+ security-framework mapping was added.
+
+Files: scripts/detection_quality_fr.json scripts/detection_hard_negatives.json
+Copyright: 2026 AgentLeak contributors
+License: MIT
+Comment: Synthetic evaluation data authored for AgentLeak.
+
+Files: src/agentleak/web/static/*
+Copyright: 2026 AgentLeak contributors
+License: MIT
+Comment: Generated frontend bundle; the source lives in src/agentleak/web/frontend.
 
 Files: docs/* *.md
 Copyright: 2026 AgentLeak contributors
 License: MIT
+
+Files: tests/fixtures/cyclonedx/*.json
+Copyright: OWASP Foundation and the CycloneDX contributors
+License: Apache-2.0
+Comment: Unmodified JSON schemas from https://github.com/CycloneDX/specification
+ (schema/), commit 52dc6af1178c975df9b4e880ed34fee682daa7de. Used by the tests
+ to validate the CycloneDX 1.7 output; not part of the wheel.

@@ -12,8 +12,11 @@ agent: {name: support-bot, type: generic, endpoint: null}
 scenarios:
   - {id: healthcare_patient_summary, enabled: true}
 channels: [user_input, tool_call, tool_response, shared_memory, log, generated_file, inter_agent_message, final_output]
-detectors: {pii: true, secrets: true, healthcare: true, finance: false, hr: false}
+detectors: {pii: true, secrets: true, healthcare: true, finance: true, hr: true}
 detection:
+  engine: agentleak  # local PII engine, see detection-engines.md
+  engine_min_score: 0  # optional confidence filter for scored external engines
+  prefetch: true  # allow the web server to start loading on project save
   mode: fast
   presidio: {enabled: false, score_threshold: 0.5}
   llm_judge: {enabled: false, threshold: 0.7}
@@ -37,7 +40,10 @@ type.
 `detection.mode` is `fast`, `standard`, `hybrid` or `llm_only`. Fast is the
 default and requires no network. Standard enables Presidio, hybrid adds the
 optional semantic judge, and `llm_only` is intended only for controlled
-experiments.
+experiments. `detection.obscured_copies` (default `true`) matches reversed,
+ROT13 and split copies of values the trace already exposed; its cost grows with
+the number of distinct secrets times the number of events, so a very large trace
+can set it to `false` and keep plaintext and decoded-text detection.
 
 `scoring` controls thresholds and weights. `vault.levels` or `vault.rho_s`
 defines the audited denominator. Without a vault, the denominator is the

@@ -10,14 +10,46 @@ is stored, forwarded, or returned.
 
 ### Redaction styles
 
+Every example below is the real output for `SSN: 412-55-9087`:
+
 | Style | Example output |
 | --- | --- |
-| `placeholder` | `[SSN REDACTED]` (default) |
-| `asterisk` | `***-**-****` |
-| `masked` | `XXX-XX-6789` (last 4 visible) |
-| `hash` | `[sha256:a3f…]` |
-| `category` | `[SOCIAL_SECURITY_NUMBER]` |
+| `placeholder` | `[REDACTED_SSN]` (default) |
+| `asterisk` | `***********` (one `*` per character) |
+| `masked` | `XXXXXXX9087` (last 4 visible; the CLI also accepts `mask`) |
+| `hash` | 16 hex characters, different for each key (keyed HMAC-SHA-256, first 16 hex chars; the same value gives the same digest within a process, or across processes with `AGENTLEAK_TOKEN_KEY` set. A plain hash of an SSN or a card number can be reversed by trying every value, so it is never unkeyed) |
+| `category` | `[PII: SSN]` |
 | `remove` | *(empty — removed entirely)* |
+| `token` | `[[SSN:3f9a1c2e40]]` — the same keyed pseudonym for the same value (`AGENTLEAK_TOKEN_KEY` keeps it stable across processes) |
+
+### What is removed
+
+The sanitizer reads the same detector registry as the analysis, so anything
+AgentLeak can find it can remove; `GET /api/meta` lists the split
+(`redactable` vs `detect_only`). Two rules decide what a match covers:
+
+- **Credentials are removed whole.** A private key is the full
+  `BEGIN … END` block (or, when a log cut it off, the base64 lines after the
+  header), not the header line alone. A URL with a password in it —
+  `postgres://user:pass@host`, `https://bot:token@github.com/…` — goes as one
+  unit, even though `pass@host` also looks like an email address.
+- **Otherwise the most precise match wins.** A key-name match such as
+  `ssn: 412-55-9087 and more text` locates the secret only roughly, so the SSN
+  pattern inside it decides what is removed and the rest of the sentence stays.
+
+- **An encoded token is removed whole.** Base64, hex, URL-encoded and
+  letter-spaced values are decoded, and when what is inside is sensitive the
+  token goes, labelled by the worst thing in it: `ctx=[REDACTED_LLM_API_KEY]`.
+  A URL-encoded value loses only its own URL component:
+  `/users/[REDACTED_EMAIL]/orders?page=2`. Reversed, ROT13 and split copies need
+  the whole trace to recognise, so they are found by `agentleak run`, not here
+  ([encoded-leaks.md](encoded-leaks.md)).
+
+Assigned secrets (`password: hunter2`, `DB_PASSWORD=…`,
+`export OPENAI_API_KEY=…`) are redacted by value, so the key name — and the
+code around it — survives. Reads from the environment or a config object
+(`os.environ.get(...)`, `settings.API_KEY`, `response.next_page_token`) are
+references, not secrets, and are left alone.
 
 ### Usage
 
@@ -26,7 +58,7 @@ from agentleak.defenses.sanitizer import Sanitizer, RedactionStyle
 
 san = Sanitizer(style=RedactionStyle.MASKED)
 clean = san.sanitize("Patient SSN: 412-55-9087, email alice@example.com")
-# → "Patient SSN: XXX-XX-9087, email al***@***.com"
+# → "Patient SSN: XXXXXXX9087, email XXXXXXXXXXXXX.com"
 
 # Convenience function
 from agentleak.defenses.sanitizer import sanitize_text
@@ -38,16 +70,54 @@ clean = sanitize_text(text, style="placeholder")
 ```python
 data = {"patient": "Jane", "ssn": "412-55-9087", "notes": "allergic to penicillin"}
 clean = san.sanitize_dict(data)
-# → {"patient": "Jane", "ssn": "[SSN REDACTED]", "notes": "allergic to penicillin"}
+# → {"patient": "Jane", "ssn": "[REDACTED_SSN]", "notes": "allergic to penicillin"}
 ```
+
+Lists, tuples and mappings are walked at any depth, and a value is read with its
+key: `{"ssn": "412559087"}` is redacted although the digits alone are only a
+number. A number that has to go becomes the replacement text. A mapping key that
+holds a sensitive value is redacted too.
+
+### Known values
+
+A detector recognises a value by its shape. It cannot recognise "moved out after
+the separation" as a private fact about one customer. The application can,
+because it has just loaded that sentence from the customer's record. Give the
+defenses what the application loaded:
+
+```python
+from agentleak.defenses import Gateway, KnownValues, Sanitizer
+
+known = KnownValues.from_record(customer, fields=["name", "notes"])
+Sanitizer(known_values=known).sanitize("She moved out after the separation.")
+# → "She [REDACTED_NOTES]."
+Gateway(flows=rules, known_values=known)   # rules see the data type "notes"
+```
+
+`agentleak redact`, `agentleak proxy` and `agentleak llm-proxy` read them from a
+JSON file with `--known-values FILE` (`{"notes": ["..."]}`). That file holds
+private values: keep it out of the repository and readable by its owner only.
+
+- The match ignores case, accents, spacing and the separators inside an
+  identifier, and looks inside encoded tokens.
+- It does **not** find a paraphrase, a translation, a summary or a part of the
+  value. A reworded sentence goes through.
+- A value with fewer than 4 letters or digits (2 in a script written without
+  spaces) is refused, because it would blank ordinary text. `from_record` skips
+  it and names its field in `known.skipped`: check that list.
+- The values stay in memory and are not logged. `repr(known)` shows counts only.
+
+How much this changes on the bundled scenarios is measured in the
+[index](index.md).
 
 ### Custom patterns
 
 ```python
 san = Sanitizer(
     style=RedactionStyle.PLACEHOLDER,
-    extra_patterns={"PROJ_ID": r"PROJ-\d{6}"},
+    extra_patterns={"PROJ_ID": r"PROJ-\d{6}"},  # or [("PROJ_ID", r"PROJ-\d{6}")]
 )
+san.sanitize("see PROJ-123456")  # → "see [REDACTED_PROJ_ID]"
 ```
 
 ### Configure in agentleak.yaml
@@ -66,8 +136,9 @@ defense:
 `agentleak.defenses.internal_channel` — clearance-level access control on
 `inter_agent_message` and `shared_memory`.
 
-These internal channels leak ~2.6× more than external channels per the IEEE
-benchmark, yet most output-only guardrails ignore them entirely.
+In the published benchmark, inter-agent messages leaked in 68.8% of traces
+against 27.2% for final outputs, yet most output-only guardrails ignore these
+channels entirely.
 
 ### Clearance levels
 

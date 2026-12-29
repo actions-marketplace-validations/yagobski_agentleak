@@ -1,0 +1,20 @@
+# SPDX-FileCopyrightText: 2026 AgentLeak contributors
+# SPDX-License-Identifier: MIT
+# Smithery configuration file: https://smithery.ai/docs/build/project-config
+
+startCommand:
+  type: stdio
+  configSchema:
+    # AgentLeak runs fully locally: no configuration, account or API key needed.
+    # Tools: privacy_selftest (the self-test loop), privacy_selftest_status,
+    # privacy_explain_finding, privacy_list_scenarios, privacy_get_scenario,
+    # privacy_preflight, privacy_scan_code, privacy_check_trace, privacy_check_send, privacy_redact.
+    type: object
+    properties: {}
+  commandFunction:
+    |-
+    (config) => ({
+      command: 'uvx',
+      args: ['--from', 'agentleak[mcp]', 'agentleak', 'mcp'],
+      env: {}
+    })

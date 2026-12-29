@@ -1,8 +1,8 @@
 # syntax=docker/dockerfile:1
 # ---------------------------------------------------------------------------
-# AgentLeak Cloud — production image (web platform + API).
+# AgentLeak CLI, web platform and API.
 #
-# Stage 1 builds the React/Vite frontend into agentleak/web/static.
+# Stage 1 builds the React/Vite frontend into src/agentleak/web/static.
 # Stage 2 is a slim Python runtime that installs the package and serves the
 # built bundle + API with uvicorn.
 #
@@ -10,16 +10,16 @@
 #   Optional Presidio hybrid detection (heavier — pulls spaCy):
 #         docker build --build-arg EXTRAS=full -t agentleak:full .
 #
-# The CLI still works: `docker run --rm agentleak python -m agentleak run ...`.
+# The CLI still works: `docker run --rm agentleak agentleak run ...`.
 # ---------------------------------------------------------------------------
 
-FROM node:20-alpine AS frontend
-WORKDIR /app/agentleak/web/frontend
+FROM --platform=$BUILDPLATFORM node:24-alpine AS frontend
+WORKDIR /app/src/agentleak/web/frontend
 # Install deps first for layer caching.
-COPY agentleak/web/frontend/package*.json ./
+COPY src/agentleak/web/frontend/package*.json ./
 RUN npm ci
-# Build — Vite emits to ../static (agentleak/web/static), consumed by stage 2.
-COPY agentleak/web/frontend/ ./
+# Build — Vite emits to ../static (src/agentleak/web/static), consumed by stage 2.
+COPY src/agentleak/web/frontend/ ./
 RUN npm run build
 
 
@@ -38,9 +38,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl \
 
 # Install the package. Copy metadata first for caching, then the source.
 COPY pyproject.toml README.md ./
-COPY agentleak/ ./agentleak/
+COPY LICENSES/ ./LICENSES/
+COPY .reuse/dep5 ./.reuse/dep5
+COPY src/pytest_agentleak.py ./src/pytest_agentleak.py
+COPY src/agentleak/ ./src/agentleak/
 # Bring in the freshly-built frontend bundle from stage 1.
-COPY --from=frontend /app/agentleak/web/static/ ./agentleak/web/static/
+COPY --from=frontend /app/src/agentleak/web/static/ ./src/agentleak/web/static/
 RUN pip install ".[${EXTRAS}]"
 
 # Persisted SQLite database lives here (mount a volume).

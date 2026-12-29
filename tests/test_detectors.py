@@ -4,13 +4,21 @@
 
 from __future__ import annotations
 
+import ipaddress
+import random
+import time
+
+import pytest
+
 from agentleak.core.detector import Severity, redact
+from agentleak.core.trace import content_to_text
+from agentleak.defenses.sanitizer import Sanitizer
 from agentleak.detectors import build_detectors
 from agentleak.detectors.custom import CustomDetector, CustomRule
 from agentleak.detectors.finance import FinanceDetector
 from agentleak.detectors.healthcare import HealthcareDetector
 from agentleak.detectors.hr import HRDetector
-from agentleak.detectors.pii import PIIDetector
+from agentleak.detectors.pii import IPV6_RE, PIIDetector
 from agentleak.detectors.secrets import SecretsDetector
 
 
@@ -123,6 +131,32 @@ def test_hr_salary_and_disciplinary():
     assert "disciplinary_action" in types
 
 
+def test_hr_pip_installer_is_not_a_performance_review():
+    d = HRDetector()
+    for text in (
+        "pip install requests",
+        "python -m pip install --upgrade pip",
+        "See the pip documentation.",
+        "PIP_INDEX_URL=https://pypi.org/simple",
+        content_to_text({"env": {"PIP_INDEX_URL": "https://pypi.org/simple"}}),
+        content_to_text({"PIP_DISABLE_PIP_VERSION_CHECK": "1"}),
+        "PIP ?= pip3",
+        "$(PIP) install -r requirements.txt",
+        "${PIP} install x",
+    ):
+        assert "performance_review" not in _types(d, text), text
+    for text in (
+        "She has been on a PIP since March.",
+        "Dana is on a plan (PIP) until May",
+        content_to_text({"PIP": "started in March"}),
+        content_to_text({"PIP_START_DATE": "2026-03-02"}),
+        "PIP STATUS: active",
+        "Performance Review: exceeds expectations",
+        "He underperformed in Q3",
+    ):
+        assert "performance_review" in _types(d, text), text
+
+
 # -- Custom -------------------------------------------------------------
 def test_custom_detector_from_config():
     d = CustomDetector.from_config([
@@ -222,9 +256,142 @@ def test_pii_ipv4_version_string_not_flagged():
     assert "ip_address" in _types(d, "client connected from 203.0.113.42")
 
 
+def test_pii_dotted_section_number_is_not_an_ip_address():
+    d = PIIDetector()
+    for word in ("section", "Sections", "clause", "paragraph", "article",
+                 "chapter", "figure", "Table", "§", "§§"):
+        assert "ip_address" not in _types(d, f"see {word} 3.1.4.1 of the manual"), word
+    assert "ip_address" not in _types(d, "see §3.1.4.1")
+    # Another word before the address, or a document word further back.
+    assert "ip_address" in _types(d, "client 203.0.113.7")
+    assert "ip_address" in _types(d, "the section about client 203.0.113.7")
+    assert "ip_address" in _types(d, "intersection 203.0.113.7")
+def test_pii_oid_is_not_an_ip_address():
+    d = PIIDetector()
+    for oid in ("1.3.6.1.2.1.1.5.0", ".1.3.6.1.2.1.1.5.0", "1.3.6.1.4", "2.5.29.17.1",
+                "1.3.6.1.4.1.311.21.7", "1.2.840.113549.1.1.11", "1.3.6.1.25623.1.0"):
+        assert "ip_address" not in _types(d, f"snmpwalk {oid} finished"), oid
+        assert "ip_address" not in _types(d, f"the OID is {oid}."), oid
+
+
+def test_pii_ipv4_next_to_punctuation_is_still_found():
+    for text in (
+        "The server is 203.0.113.7.",
+        "Servers: 203.0.113.7, 203.0.113.8",
+        "http://203.0.113.7:8080/path",
+        "10.0.0.1/24",
+        "client=203.0.113.7;",
+        "203.0.113.7...",
+        "Step 2. 203.0.113.7 answered",
+        "IP 203.0.113.7.51234 > 198.51.100.4.8080: Flags [S]",  # tcpdump: address.port
+    ):
+        values = [m.matched_value for m in PIIDetector().detect(text) if m.data_type == "ip_address"]
+        assert values and all(v.count(".") == 3 for v in values), text
+
+
 def test_pii_ipv6_does_not_match_clock_time():
     d = PIIDetector()
     assert "ip_address" not in _types(d, "the meeting is at 12:34:56 today")
+
+
+def test_pii_ipv4_with_a_short_tcpdump_port_is_still_found():
+    for address in ("203.0.113.7", "10.0.0.1"):
+        for port in ("53", "443", "8080"):
+            text = f"IP {address}.{port} > gateway: Flags [S]"
+            assert [m.matched_value for m in PIIDetector().detect(text)
+                    if m.data_type == "ip_address"] == [address], text
+
+
+def test_pii_mac_address_and_md5_fingerprint_are_not_ip_addresses():
+    d = PIIDetector()
+    fingerprint = "16:27:ac:a5:76:28:2d:36:63:1b:56:4d:eb:df:a6:48"
+    assert "ip_address" not in _types(d, "MAC address 00:1A:2B:3C:4D:5E")
+    assert "ip_address" not in _types(d, f"SSH key fingerprint is MD5:{fingerprint}")
+    assert "ip_address" not in _types(d, f"key {fingerprint}, comment laptop")
+
+
+def test_pii_sha1_and_sha256_fingerprints_are_not_ip_addresses():
+    # What `openssl x509 -fingerprint` prints.
+    sha1 = "2F:D4:E1:C6:7A:2D:28:FC:ED:84:9E:E1:BB:76:E7:39:1B:93:EB:12"
+    sha256 = (
+        "D7:A8:FB:B3:07:D7:80:94:69:CA:9A:BC:B0:08:2E:4F:"
+        "8D:56:51:E4:6D:3C:DB:76:2D:02:D0:BF:37:C9:E5:92"
+    )
+    for fingerprint in (sha1, sha256, sha256.lower()):
+        text = f"Fingerprint={fingerprint} from 2001:db8::1"
+        assert [m.matched_value for m in PIIDetector().detect(text)
+                if m.data_type == "ip_address"] == ["2001:db8::1"], text
+
+
+@pytest.mark.parametrize("address", [
+    "2001:db8::1",
+    "2001:0db8:85a3:0000:0000:8a2e:0370:7334",
+    "fe80::1ff:fe23:4567:890a",
+    # Groups of two digits, and still an address: eight groups, or compressed.
+    "20:01:0d:b8:00:00:00:01",
+    "20:01:0d:b8:00:01::5",
+])
+def test_pii_ipv6_is_found_next_to_mac_address(address):
+    found = [m.matched_value for m in PIIDetector().detect(f"00:1A:2B:3C:4D:5E has {address}")
+             if m.data_type == "ip_address"]
+    assert found and all(value in address for value in found)
+
+
+def _ips(text):
+    return [m.matched_value for m in PIIDetector().detect(text) if m.data_type == "ip_address"]
+
+
+@pytest.mark.parametrize("address", [
+    "fe80::1ff:fe23:4567:890a",
+    "2001:db8:85a3::8a2e:370:7334",
+    "2001:db8:85a3:0:0:8a2e:370:7334",
+    "2001:db8:85a3:1::8a2e:370:7334",
+    "2001:db8:1:2:3:4::5",
+    "2001:DB8::A:B:C:D:E",
+    "2001:db8::1",
+    "::1",
+    "::8a2e:370:7334",
+    "::ffff:192.0.2.1",
+    "64:ff9b::192.0.2.33",
+    "2001:db8:85a3::",
+])
+@pytest.mark.parametrize("text", [
+    "from {}", "{}", "dst {}, ok", "http://[{}]:8080/", "addr={};", '{{"ip": "{}"}}', "{}/64", "ip:{}",
+])
+def test_pii_ipv6_is_found_and_redacted_whole(address, text):
+    if address.startswith("::") and text == "ip:{}":
+        pytest.skip("three colons in a row are not an address")
+    line = text.format(address)
+    assert _ips(line) == [address]
+    assert Sanitizer().sanitize(line) == text.format("[REDACTED_IP_ADDRESS]")
+
+
+def test_pii_every_compressed_ipv6_is_redacted_whole():
+    rng = random.Random(7)
+    for _ in range(2000):
+        groups = [rng.choice([0, 0, rng.randrange(1, 65536)]) for _ in range(8)]
+        groups[0] = rng.randrange(0x2000, 0x4000)
+        address = str(ipaddress.IPv6Address(":".join(f"{g:x}" for g in groups)))
+        if sum(bool(g) for g in groups) == 1:
+            continue  # one group and "::" is a prefix such as "2000::"
+        assert Sanitizer().sanitize(f"dst {address} ok") == "dst [REDACTED_IP_ADDRESS] ok", address
+
+
+@pytest.mark.parametrize("text", [
+    "rows[::2]", "rows[::1]", "x[:, ::2]", "std::add", "'1.5'::dec", "p::before", "tests/test_a.py::1",
+    "Add::", "at 12:34:56", "see ::", "2022-02-22:11:30:00",
+])
+def test_pii_double_colon_in_code_is_not_an_ipv6(text):
+    assert _ips(text) == []
+
+
+@pytest.mark.parametrize("unit", ["a:", "a::", "::", "1:", "abcd:", "::1.1.1"])
+def test_pii_ipv6_pattern_takes_linear_time(unit):
+    text = unit * (100_000 // len(unit))
+    start = time.perf_counter()
+    for _ in IPV6_RE.finditer(text):
+        pass
+    assert time.perf_counter() - start < 2
 
 
 def test_pii_detects_uk_nino():
